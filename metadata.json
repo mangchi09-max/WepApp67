@@ -1,0 +1,6 @@
+{
+  "name": "로봇개 훈련 게임",
+  "description": "쉽고 재미있게 가상의 로봇개를 훈련시키고, AI 코치와 대화하며 나만의 특별한 트릭을 전수하는 시뮬레이션 게임입니다.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
