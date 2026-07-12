@@ -14,6 +14,8 @@ export interface DogStats {
   bondLevel: number; // 0 to 100
   trainingPoints: number;
   treatsCount: number;
+  premiumTreatsCount?: number;
+  superTreatsCount?: number;
   customTricksCount: number;
 }
 

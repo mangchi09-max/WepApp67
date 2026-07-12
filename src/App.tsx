@@ -177,14 +177,22 @@ export default function App() {
 
   const [stats, setStats] = useState<DogStats>(() => {
     const saved = localStorage.getItem("robo_dog_stats");
-    return saved
-      ? JSON.parse(saved)
-      : {
-          bondLevel: 30,
-          trainingPoints: 100,
-          treatsCount: 15,
-          customTricksCount: 0
-        };
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      return {
+        ...parsed,
+        premiumTreatsCount: parsed.premiumTreatsCount ?? 5,
+        superTreatsCount: parsed.superTreatsCount ?? 2,
+      };
+    }
+    return {
+      bondLevel: 30,
+      trainingPoints: 100,
+      treatsCount: 15,
+      premiumTreatsCount: 5,
+      superTreatsCount: 2,
+      customTricksCount: 0
+    };
   });
 
   // Current Animation State of Robot Dog
@@ -217,12 +225,24 @@ export default function App() {
   const [activeRightTab, setActiveRightTab] = useState<"train" | "walk" | "coach">("train");
 
   const handleWalkReward = (pointsGained: number, bondGained: number, treatsGained: number) => {
-    setStats((prev) => ({
-      ...prev,
-      trainingPoints: prev.trainingPoints + pointsGained,
-      bondLevel: Math.min(100, prev.bondLevel + bondGained),
-      treatsCount: prev.treatsCount + treatsGained
-    }));
+    setStats((prev) => {
+      let extraPremium = 0;
+      let extraSuper = 0;
+      if (treatsGained >= 5) {
+        extraPremium = Math.floor(treatsGained / 5);
+      }
+      if (treatsGained >= 10) {
+        extraSuper = Math.floor(treatsGained / 10);
+      }
+      return {
+        ...prev,
+        trainingPoints: prev.trainingPoints + pointsGained,
+        bondLevel: Math.min(100, prev.bondLevel + bondGained),
+        treatsCount: prev.treatsCount + treatsGained,
+        premiumTreatsCount: (prev.premiumTreatsCount ?? 5) + extraPremium,
+        superTreatsCount: (prev.superTreatsCount ?? 2) + extraSuper
+      };
+    });
   };
 
   // Save states to LocalStorage
@@ -338,19 +358,53 @@ export default function App() {
   };
 
   // FEED TREAT Action
-  const handleFeedTreat = () => {
-    if (stats.treatsCount <= 0) {
+  const handleFeedTreat = (treatType: "normal" | "premium" | "super" = "normal") => {
+    const isNormal = treatType === "normal";
+    const isPremium = treatType === "premium";
+    const isSuper = treatType === "super";
+
+    if (isNormal && stats.treatsCount <= 0) {
       playFailSound();
       setTrainingFeedback({
-        text: "🍗 간식이 다 떨어졌구먼! 하단 간식 충전소에서 간식을 확보하게나.",
+        text: "🍗 일반 간식이 다 떨어졌구먼! 하단 간식 충전소에서 간식을 확보하게나.",
+        type: "error"
+      });
+      return;
+    }
+    if (isPremium && (stats.premiumTreatsCount ?? 5) <= 0) {
+      playFailSound();
+      setTrainingFeedback({
+        text: "💾 고성능 마이크로칩 간식이 다 떨어졌구먼! 하단 간식 충전소에서 간식을 확보하게나.",
+        type: "error"
+      });
+      return;
+    }
+    if (isSuper && (stats.superTreatsCount ?? 2) <= 0) {
+      playFailSound();
+      setTrainingFeedback({
+        text: "🦴 특급 골든 바이오 뼈 간식이 다 떨어졌구먼! 하단 간식 충전소에서 간식을 확보하게나.",
         type: "error"
       });
       return;
     }
 
     playTreatSound();
-    setStats((prev) => ({ ...prev, treatsCount: prev.treatsCount - 1 }));
+    
+    // Decrement appropriate treat
+    setStats((prev) => {
+      if (isNormal) {
+        return { ...prev, treatsCount: prev.treatsCount - 1 };
+      } else if (isPremium) {
+        return { ...prev, premiumTreatsCount: (prev.premiumTreatsCount ?? 5) - 1 };
+      } else {
+        return { ...prev, superTreatsCount: (prev.superTreatsCount ?? 2) - 1 };
+      }
+    });
+
     setHasFedThisTurn(true);
+
+    const treatName = isNormal ? "일반 전해질" : isPremium ? "고성능 마이크로칩" : "특급 골든 바이오 뼈";
+    const treatEmoji = isNormal ? "🍗" : isPremium ? "💾" : "🦴";
 
     // Evaluate clicker training timing success
     if (isCommandActive && activeTrickId) {
@@ -360,20 +414,36 @@ export default function App() {
       if (hasClickedThisTurn && isCorrectAction && activeTrick) {
         // Mastered Perfect timing
         if (activeTrick.comprehension === 100) {
+          const tpBonus = isNormal ? 10 : isPremium ? 15 : 25;
+          const bondBonus = isNormal ? 2 : isPremium ? 3 : 5;
           setTrainingFeedback({
-            text: `🍗 이미 완벽히 마스터한 트릭이네! 교감이 굳건해졌군. (+10 훈련 포인트!)`,
+            text: `${treatEmoji} 이미 완벽히 마스터한 트릭이네! 고급 보상으로 교감이 더 굳건해졌군. (+${tpBonus} 훈련 포인트!)`,
             type: "success"
           });
           setStats((prev) => ({
             ...prev,
-            trainingPoints: prev.trainingPoints + 10,
-            bondLevel: Math.min(100, prev.bondLevel + 2)
+            trainingPoints: prev.trainingPoints + tpBonus,
+            bondLevel: Math.min(100, prev.bondLevel + bondBonus)
           }));
           return;
         }
 
         // Increase comprehension
-        const boostAmount = activeTrick.id === "backflip" ? 15 : 20; // High difficulty backflip slightly slower
+        const baseBoost = activeTrick.id === "backflip" ? 15 : 20;
+        let boostAmount = baseBoost;
+        let tpGain = 30;
+        let bondGain = 5;
+
+        if (isPremium) {
+          boostAmount = Math.round(baseBoost * 1.5);
+          tpGain = 45;
+          bondGain = 8;
+        } else if (isSuper) {
+          boostAmount = Math.round(baseBoost * 2.25);
+          tpGain = 75;
+          bondGain = 15;
+        }
+
         const nextComprehension = Math.min(100, activeTrick.comprehension + boostAmount);
 
         setTricks((prevTricks) =>
@@ -384,14 +454,14 @@ export default function App() {
 
         setStats((prev) => ({
           ...prev,
-          trainingPoints: prev.trainingPoints + 30,
-          bondLevel: Math.min(100, prev.bondLevel + 5)
+          trainingPoints: prev.trainingPoints + tpGain,
+          bondLevel: Math.min(100, prev.bondLevel + bondGain)
         }));
 
         if (nextComprehension === 100) {
           playSuccessSound();
           setTrainingFeedback({
-            text: `🎉 축하하네! 로봇개가 [${activeTrick.name}] 트릭을 100% 마스터하여 자네의 지배자가 되었네! (+100 포인트 보너스!)`,
+            text: `🎉 축하하네! [${treatName}]의 초고성능 효과로 로봇개가 [${activeTrick.name}] 트릭을 100% 마스터하였네! (+100 포인트 보너스!)`,
             type: "success"
           });
           setStats((prev) => ({
@@ -400,35 +470,37 @@ export default function App() {
           }));
         } else {
           setTrainingFeedback({
-            text: `👏 완벽한 클리커 피드백 타이밍이었네! [${activeTrick.name}] 이해도가 +${boostAmount}% 증가했네! (+30 훈련 포인트)`,
+            text: `👏 완벽한 클리커 피드백 타이밍에 [${treatName}] 보상까지! [${activeTrick.name}] 이해도가 +${boostAmount}% 증가했네! (+${tpGain} 훈련 포인트)`,
             type: "success"
           });
         }
       } else if (!hasClickedThisTurn && isCorrectAction && activeTrick) {
         // Feed without clicking
+        const bondBonus = isNormal ? 1 : isPremium ? 2 : 4;
         setTrainingFeedback({
-          text: "🍗 간식을 주었지만, 소리 마킹(클리커)을 하지 않아 로봇개가 무엇 때문에 상을 받는지 헷갈려하네!",
+          text: `${treatEmoji} [${treatName}] 간식을 주었지만, 소리 마킹(클리커)을 하지 않아 로봇개가 무엇 때문에 상을 받는지 헷갈려하네!`,
           type: "warning"
         });
         setStats((prev) => ({
           ...prev,
-          bondLevel: Math.min(100, prev.bondLevel + 1)
+          bondLevel: Math.min(100, prev.bondLevel + bondBonus)
         }));
       } else {
         // Reinforced incorrect behavior
         setTrainingFeedback({
-          text: "❌ 앗! 로봇개가 명령어를 틀리게 수행했는데 보상(간식)을 주어 오버피팅 버그가 발생했구먼!",
+          text: `❌ 앗! 로봇개가 명령어를 틀리게 수행했는데 귀중한 [${treatName}] 보상을 주어 심각한 오버피팅 오류가 걱정되는군!`,
           type: "error"
         });
       }
     } else {
       // Simple petting treat
+      const bondBonus = isNormal ? 2 : isPremium ? 4 : 8;
       setStats((prev) => ({
         ...prev,
-        bondLevel: Math.min(100, prev.bondLevel + 2)
+        bondLevel: Math.min(100, prev.bondLevel + bondBonus)
       }));
       setTrainingFeedback({
-        text: "🍗 일상 속 영양 만점 나노 전해질 충전! 로봇개와의 유대가 단단해집니다.",
+        text: `${treatEmoji} [${treatName}] 충전 완료! 로봇개와의 유대가 단단해집니다. (+${bondBonus} 유대감)`,
         type: "success"
       });
     }
@@ -481,25 +553,38 @@ export default function App() {
     setTimeout(() => {
       setCurrentAction("idle");
       setCurrentDialogue("");
+      
+      const foundPremium = Math.random() < 0.35; // 35% chance to find a premium microchip
+      const foundSuper = Math.random() < 0.15; // 15% chance to find a golden bio-bone
+
       setStats((prev) => ({
         ...prev,
         bondLevel: Math.min(100, prev.bondLevel + 8),
-        treatsCount: prev.treatsCount + 2, // Find a snack along the way!
+        treatsCount: prev.treatsCount + 2,
+        premiumTreatsCount: foundPremium ? (prev.premiumTreatsCount ?? 5) + 1 : (prev.premiumTreatsCount ?? 5),
+        superTreatsCount: foundSuper ? (prev.superTreatsCount ?? 2) + 1 : (prev.superTreatsCount ?? 2),
         trainingPoints: prev.trainingPoints + 15
       }));
+
+      const bonusMsg = [
+        "일반 간식 2개",
+        foundPremium ? "고성능 마이크로칩 1개" : "",
+        foundSuper ? "골든 바이오 뼈 1개" : ""
+      ].filter(Boolean).join(", ");
+
       setTrainingFeedback({
-        text: "🎾 공놀이 완료! 교감이 돈독해졌으며 보물 탐색 센서가 활성화되어 길가에서 덤으로 [간식 2개]를 발견했네!",
+        text: `🎾 공놀이 완료! 교감이 돈독해졌으며 보물 탐색 센서가 가동하여 길가에서 [${bonusMsg}]를 발견했네!`,
         type: "success"
       });
     }, 3500);
   };
 
-  // Dispense Treats using Points
-  const handleDispenseTreats = () => {
+  // Dispense Normal Treats (50 LP -> +5)
+  const handleDispenseNormalTreats = () => {
     if (stats.trainingPoints < 50) {
       playFailSound();
       setTrainingFeedback({
-        text: "🔋 충전 포인트가 부족하네! 로봇개를 잘 훈련하여 포인트를 더 버시게.",
+        text: "🔋 훈련 포인트가 부족하네! 로봇개를 잘 훈련하여 포인트를 더 버시게.",
         type: "error"
       });
       return;
@@ -511,7 +596,51 @@ export default function App() {
       treatsCount: prev.treatsCount + 5
     }));
     setTrainingFeedback({
-      text: "🔋 50 포인트를 소모해 최고급 영양 나노 비스킷 5개를 즉각 팩토리 발송했네!",
+      text: "🔋 50 포인트를 소모해 일반 나노 전해질 간식 5개를 즉각 원격 전송받았네!",
+      type: "success"
+    });
+  };
+
+  // Dispense Premium Treats (120 LP -> +3)
+  const handleDispensePremiumTreats = () => {
+    if (stats.trainingPoints < 120) {
+      playFailSound();
+      setTrainingFeedback({
+        text: "🔋 훈련 포인트가 부족하네! 고성능 마이크로칩 충전에는 120 포인트가 필요하다네.",
+        type: "error"
+      });
+      return;
+    }
+    playTreatSound();
+    setStats((prev) => ({
+      ...prev,
+      trainingPoints: prev.trainingPoints - 120,
+      premiumTreatsCount: (prev.premiumTreatsCount ?? 5) + 3
+    }));
+    setTrainingFeedback({
+      text: "🔋 120 포인트를 소모해 고성능 마이크로칩 3개를 즉각 원격 전송받았네!",
+      type: "success"
+    });
+  };
+
+  // Dispense Super Treats (250 LP -> +1)
+  const handleDispenseSuperTreats = () => {
+    if (stats.trainingPoints < 250) {
+      playFailSound();
+      setTrainingFeedback({
+        text: "🔋 훈련 포인트가 부족하네! 특급 골든 바이오 뼈 충전에는 250 포인트가 필요하다네.",
+        type: "error"
+      });
+      return;
+    }
+    playTreatSound();
+    setStats((prev) => ({
+      ...prev,
+      trainingPoints: prev.trainingPoints - 250,
+      superTreatsCount: (prev.superTreatsCount ?? 2) + 1
+    }));
+    setTrainingFeedback({
+      text: "🔋 250 포인트를 소모해 특급 골든 바이오 뼈 1개를 즉각 원격 전송받았네!",
       type: "success"
     });
   };
@@ -525,6 +654,8 @@ export default function App() {
         bondLevel: 30,
         trainingPoints: 100,
         treatsCount: 15,
+        premiumTreatsCount: 5,
+        superTreatsCount: 2,
         customTricksCount: 0
       });
       setTrainingFeedback({
@@ -654,7 +785,11 @@ export default function App() {
               <Cookie className="text-orange-400 fill-orange-400" size={18} />
               <div>
                 <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">보유 간식</p>
-                <p className="text-sm font-mono font-extrabold text-orange-300">{stats.treatsCount} 개</p>
+                <div className="flex items-center gap-1.5 leading-none">
+                  <span className="text-xs font-mono font-extrabold text-orange-400" title="일반 전해질">{stats.treatsCount}🍗</span>
+                  <span className="text-[11px] font-mono font-extrabold text-violet-400" title="마이크로칩">{(stats.premiumTreatsCount ?? 5)}💾</span>
+                  <span className="text-[11px] font-mono font-extrabold text-amber-400" title="골든바이오뼈">{(stats.superTreatsCount ?? 2)}🦴</span>
+                </div>
               </div>
             </div>
 
@@ -902,19 +1037,61 @@ export default function App() {
                 )}
               </button>
 
-              {/* Feed Treat button */}
-              <button
-                onClick={handleFeedTreat}
-                className="flex flex-col items-center justify-center gap-2 py-4 px-3 rounded-2xl border bg-orange-500/10 border-orange-500/40 hover:bg-orange-500/20 text-orange-400 hover:border-orange-400 transition-all duration-300 cursor-pointer"
-              >
-                <div className="p-3 rounded-full bg-orange-500 text-white">
-                  <Cookie size={24} />
+              {/* Treat Dispensing Hub */}
+              <div className="flex flex-col gap-1.5 bg-slate-950/40 p-2.5 rounded-2xl border border-slate-800/60 justify-center">
+                <span className="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider block text-center border-b border-slate-900 pb-1">
+                  급여할 간식 클릭 ➔
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {/* Normal treat */}
+                  <button
+                    onClick={() => handleFeedTreat("normal")}
+                    className={`py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer ${
+                      stats.treatsCount > 0
+                        ? "bg-orange-500/10 border-orange-500/30 text-orange-400 hover:bg-orange-500/20 hover:border-orange-400"
+                        : "bg-slate-900/50 border-slate-950 text-slate-600 opacity-60"
+                    }`}
+                  >
+                    <span className="text-base">🍗</span>
+                    <div className="leading-tight">
+                      <p className="text-[9px] font-black">일반</p>
+                      <p className="text-[8px] opacity-75 font-mono">{stats.treatsCount}개</p>
+                    </div>
+                  </button>
+
+                  {/* Premium treat */}
+                  <button
+                    onClick={() => handleFeedTreat("premium")}
+                    className={`py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer ${
+                      (stats.premiumTreatsCount ?? 5) > 0
+                        ? "bg-violet-500/10 border-violet-500/30 text-violet-400 hover:bg-violet-500/20 hover:border-violet-400"
+                        : "bg-slate-900/50 border-slate-950 text-slate-600 opacity-60"
+                    }`}
+                  >
+                    <span className="text-base">💾</span>
+                    <div className="leading-tight">
+                      <p className="text-[9px] font-black">칩</p>
+                      <p className="text-[8px] opacity-75 font-mono">{(stats.premiumTreatsCount ?? 5)}개</p>
+                    </div>
+                  </button>
+
+                  {/* Super treat */}
+                  <button
+                    onClick={() => handleFeedTreat("super")}
+                    className={`py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer ${
+                      (stats.superTreatsCount ?? 2) > 0
+                        ? "bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20 hover:border-amber-400"
+                        : "bg-slate-900/50 border-slate-950 text-slate-600 opacity-60"
+                    }`}
+                  >
+                    <span className="text-base">Bone</span>
+                    <div className="leading-tight">
+                      <p className="text-[9px] font-black">골든뼈</p>
+                      <p className="text-[8px] opacity-75 font-mono">{(stats.superTreatsCount ?? 2)}개</p>
+                    </div>
+                  </button>
                 </div>
-                <div className="text-center">
-                  <p className="text-sm font-bold">간식 주기</p>
-                  <p className="text-[10px] opacity-70">행동 완료 보상</p>
-                </div>
-              </button>
+              </div>
             </div>
 
             {/* Other play activities */}
@@ -938,22 +1115,42 @@ export default function App() {
             </div>
 
             {/* Factory supply line: treat dispenser */}
-            <div className="mt-2 bg-slate-950 border border-slate-850 p-3 rounded-xl flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 font-bold text-sm">
+            <div className="mt-2 bg-slate-950 border border-slate-850 p-3 rounded-2xl flex flex-col gap-2.5">
+              <div className="flex items-center gap-2 border-b border-slate-900/80 pb-2">
+                <div className="w-7 h-7 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 font-bold text-xs">
                   🏪
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-slate-300">간식 원격 충전소</h4>
-                  <p className="text-[10px] text-slate-500">50 LP 소모 ➔ 간식 +5개</p>
+                  <h4 className="text-xs font-bold text-slate-300">간식 원격 충전소 (Treat Shop)</h4>
+                  <p className="text-[9px] text-slate-500">포인트(LP)를 소모해 고연산 간식을 전송하세.</p>
                 </div>
               </div>
-              <button
-                onClick={handleDispenseTreats}
-                className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-1.5 px-3 rounded-lg transition-colors cursor-pointer"
-              >
-                간식 구매 🍗
-              </button>
+              
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  onClick={handleDispenseNormalTreats}
+                  className="flex flex-col items-center justify-center gap-0.5 p-1.5 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800/80 transition-all cursor-pointer text-center"
+                >
+                  <span className="text-[10px] font-bold text-orange-400">일반 🍗 +5</span>
+                  <span className="text-[8px] text-slate-500 font-mono">50 LP</span>
+                </button>
+
+                <button
+                  onClick={handleDispensePremiumTreats}
+                  className="flex flex-col items-center justify-center gap-0.5 p-1.5 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800/80 transition-all cursor-pointer text-center"
+                >
+                  <span className="text-[10px] font-bold text-violet-400">칩 💾 +3</span>
+                  <span className="text-[8px] text-slate-500 font-mono">120 LP</span>
+                </button>
+
+                <button
+                  onClick={handleDispenseSuperTreats}
+                  className="flex flex-col items-center justify-center gap-0.5 p-1.5 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800/80 transition-all cursor-pointer text-center"
+                >
+                  <span className="text-[10px] font-bold text-amber-400">골든뼈 🦴 +1</span>
+                  <span className="text-[8px] text-slate-500 font-mono">250 LP</span>
+                </button>
+              </div>
             </div>
           </div>
         </section>
